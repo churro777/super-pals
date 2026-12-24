@@ -30,7 +30,7 @@ function play(n, every) {
 }
 for (const [name, every] of [['mashing', 0.12], ['steady', 1], ['slow', 3.1]]) {
   const ts = Array.from({ length: 20 }, (_, n) => play(n, every)).sort((a, b) => a - b).map(t => (t / 60).toFixed(1))
-  console.log(name, `20 runs all finish: ${ts[0]} to ${ts[24]} min, middle ${ts[12]}`)
+  console.log(name, `20 runs all finish: ${ts[0]} to ${ts[19]} min, middle ${ts[10]}`)
 }
 console.log(teams.size, 'different teams,', powers.size, 'powers used'); assert.equal(powers.size, 10)
 seed(1); const g = fresh(); g.press(); g.step(1 / 60); let faces = new Set()
