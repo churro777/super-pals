@@ -42,7 +42,7 @@ const avg = w => Array.from({ length: 12 }, (_, n) => finale(n, w)).reduce((a, b
 console.log(`final boss: ${good.toFixed(0)}s when timed well, ${mash.toFixed(0)}s when mashing`); assert(mash > good * 1.3)
 // Pressing without looking must miss a lot, or timing doesn't matter.
 for (const k in tally) { const p = tally[k][1] / tally[k][0]; console.log(k.padEnd(7), 'blind presses that land:', Math.round(p * 100) + '%'); assert(p > 0.2 && p < 0.72, k) }
-seed(1); const g = fresh(); g.press(); g.step(1 / 60); let faces = new Set()
+seed(1); const g = fresh(); for (let i = 0; i < 90; i++) g.step(1 / 60); assert.equal(g.s.mode, 'title'); g.press(); g.step(1 / 60); assert.equal(g.s.mode, 'intro'); let faces = new Set()
 for (let i = 0; i < 60 * 600; i++) { g.step(1 / 60); g.s.offer.forEach(h => faces.add(h.name)) }
 assert.equal(g.s.mode, 'pick'); assert.equal(faces.size, g.HEROES.length); console.log('idle 10 min ok, every hero got offered')
 // Walk away mid-level: baddies wander off, new ones come, nothing breaks.

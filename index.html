@@ -62,7 +62,7 @@ const newTune = () => { tune = Array.from({ length: 16 }, (_, i) => i % 4 == 0 |
 const _ = null
 const HERO_LEAD = [0, _, 0, 4, 7, _, _, _, 9, _, 7, 4, 5, _, _, _, 2, _, 2, 5, 9, _, _, 7, 7, _, 9, 11, 12, _, _, _], HERO_BASS = [0, 5, 2, 7]
 const BAD_LEAD = [0, _, _, 3, _, _, 6, 5, _, _, 1, _, 0, _, _, _, 0, _, _, 3, _, _, 8, 6, _, 5, _, 1, 0, _, _, _]
-const HERO_MODES = ['title', 'join', 'finale', 'getup', 'glow', 'party'], BAD_MODES = ['loom', 'finaleIn', 'slam']
+const HERO_MODES = ['title', 'intro', 'join', 'finale', 'getup', 'glow', 'party'], BAD_MODES = ['loom', 'finaleIn', 'slam']
 const nt = (n, dur, vol, type) => { const f = 261.6 * 2 ** (n / 12); tone(f, f, dur, vol, type) }
 let song = ''
 function music(dt) {
@@ -72,7 +72,7 @@ function music(dt) {
   const b = beat++ % 32
   if (song == 'hero') { // one more instrument for every hero on the team
     beatT = mode == 'party' ? 0.14 : 0.17
-    const n = HERO_LEAD[b], band = mode == 'title' ? 3 : mode == 'getup' ? ups : team.length
+    const n = HERO_LEAD[b], band = mode == 'title' || mode == 'intro' ? 5 : mode == 'getup' ? ups : team.length
     if (n !== _ && band > 0) nt(n, 0.3, 0.2, 'sawtooth')
     if (b % 2 == 0 && band > 1) nt(HERO_BASS[b >> 3] - 24 + (b % 8 == 6 ? 7 : 0), 0.2, 0.28)
     if (band > 2) { if (b % 4 == 0) tone(120, 45, 0.15, 0.5, 'sine'); if (b % 4 == 2) hiss(2200, 1200, 0.09, 0.25) }
@@ -371,7 +371,8 @@ function step(dt) {
   if (boss) boss.ouch -= dt
   moveBads(dt); moveFx(dt)
   switch (mode) {
-    case 'title': if (tap()) { sfx.yay(); newRun() } break
+    case 'title': if (mt > 1 && tap()) { sfx.yay(); burst(W / 2, 330, 60, RAINBOW, 620, 'star'); go('intro') } break
+    case 'intro': if (floor(mt / 0.4) != floor((mt - dt) / 0.4)) burst(rand(120, W - 120), rand(80, 300), 20, RAINBOW, 380, 'star'); if (mt > 2) newRun(); break
     case 'pick': {
       const n = floor(mt / SPOTLIGHT) % offer.length; if (n != sel) { sel = n; sfx.tick(n) }
       if (mt > SPOTLIGHT * offer.length * ROUNDS) { offerThree(); break }
@@ -400,7 +401,7 @@ function step(dt) {
     case 'beam': boss.ouch = 0.2; boss.nice = clamp((mt - 1.2) / 1.4, 0, 1); boss.s = 1.32 - 0.62 * boss.nice; if (Math.random() < 0.5) burst(boss.x - 60, GY - rand(100, 300), 3, RAINBOW, 420, 'heart')
       if (mt > 3) { boss.mood = 'happy'; boss.ouch = 0; sfx.yay(); newTune(); go('party') } break
     case 'party': if (floor(mt / 0.7) != floor((mt - dt) / 0.7)) burst(rand(100, W - 100), rand(70, 260), 24, RAINBOW, 380, pick(['star', 'heart', 'dot']))
-      if (mt > 6 && tap()) { runs++; newRun() } break
+      if (mt > 6 && tap()) { runs++; team = []; bits = []; go('title') } break
   }
 }
 let stopT = 0
@@ -503,11 +504,19 @@ function stage(c0, c1) { const s = g.createRadialGradient(W / 2, 320, 40, W / 2,
 const pose = (def, x, y, s, o = {}) => at(x, y, o.r || 0, s, () => def.d({ act: 0, walk: 0, mood: 'happy', ...o }))
 function render() {
   g.setTransform(K, 0, 0, K, 0, OY * K); if (shake > 0) g.translate(sin(T * 70) * shake * 18, cos(T * 60) * shake * 12)
-  if (mode == 'title') {
-    stage('#7b5cff', '#2a1d70'); const n = HEROES.length, set = [0, 1, 2, 3, 4].map(i => HEROES[(i + floor(T / 4) * 5) % n])
-    set.forEach((h, i) => { const x = W / 2 + (i - 2) * min(190, W / 5.6); E(x, 548, 66, 13, '#00000030', 0); pose(h, x, 540 - abs(sin(T * 4 + i)) * 24, 1.05, { act: max(0, sin(T * 4 + i)) }) })
-    ;[...'SUPER PALS'].forEach((c, i) => text(c, W / 2 + (i - 4.5) * 82, 190 + sin(T * 3 + i * 0.6) * 12, 112, RAINBOW[i % 6]))
-    R(W / 2 - 100, 584, 200, 34, 12, sin(T * 5) > 0 ? '#fff' : '#ffe14d'); return drawBits()
+  if (mode == 'title' || mode == 'intro') {
+    const go2 = mode == 'intro', q = go2 ? 9 : mt, n = HEROES.length, turn = floor(T / 5)
+    stage('#7b5cff', '#2a1d70')
+    // a big bad lurks behind the hills, and ducks when the heroes spring into action
+    const up = go2 ? max(0, 1 - mt * 3) : ease(clamp((q - 1.2) / 1.2, 0, 1)); g.globalAlpha = 0.55; at(W / 2 + sin(T * 0.6) * 200, 830 - up * 150, 0, 1.15, () => BIG[turn % BIG.length].d(T, 'mean')); g.globalAlpha = 1
+    g.beginPath(); g.moveTo(-40, H + 40); for (let x = -40; x <= W + 40; x += 30) g.lineTo(x, 500 - sin(x / 150) * 16); g.lineTo(W + 40, H + 40); g.closePath(); done('#4cc38a')
+    for (let i = 0; i < 5; i++) { // heroes run in from both sides, then bounce
+      const h = HEROES[(i + turn * 5) % n], k = ease(clamp((q - 0.3 - i * 0.12) / 0.7, 0, 1)), side = i < 2 ? -1 : 1, x = W / 2 + (i - 2) * min(200, W / 5.4) + (1 - k) * side * W, b = go2 ? abs(sin(mt * 8 + i * 0.5)) * 90 : abs(sin(T * 4 + i)) * 16
+      E(x, 566, 62, 12, '#00000030', 0); pose(h, x, 562 - b, 1.12, { act: go2 ? 1 : max(0, sin(T * 4 + i)), walk: k < 1 ? T * 14 : 0 })
+    }
+    ;[...'SUPER PALS'].forEach((c, i) => { const k = clamp((q - i * 0.06) / 0.35, 0, 1); text(c, W / 2 + (i - 4.5) * 86, 190 - (1 - ease(k)) * 340 + sin(T * 3 + i * 0.6) * (go2 ? 26 : 10), 122, RAINBOW[i % 6]) })
+    if (!go2 && mt > 1) at(W / 2, 285, 0, 1 + sin(T * 5) * 0.07, () => { R(-78, -40, 156, 84, 42, '#d13a4b'); R(-78, -48, 156, 82, 41, '#ff5964'); P([-16, -32, -16, 18, 30, -7], '#fff', 5) })
+    return drawBits()
   }
   if (mode == 'pick' || mode == 'chosen') {
     stage('#4a7dff', '#1d2566')
