@@ -8,7 +8,7 @@
 'use strict'
 // ---------- tuning ----------
 const STOPS = 14, TEAM = 5, VILLAIN_HP = 3, BOSS_HP = 14
-const SPOTLIGHT = 1.2      // seconds on each hero when picking
+const SPOTLIGHT = 2, ROUNDS = 5   // seconds on each hero when picking, and times around before new ones step up
 const COOLDOWN = 0.75, IDLE = 13   // seconds without a press before baddies wander off
 const HELP_AFTER = 2       // misses before the next shot always lands
 const VOLUME = 0.35
@@ -349,7 +349,7 @@ function step(dt) {
     case 'title': if (tap()) { sfx.yay(); newRun() } break
     case 'pick': {
       const n = floor(mt / SPOTLIGHT) % offer.length; if (n != sel) { sel = n; sfx.tick(n) }
-      if (mt > SPOTLIGHT * offer.length * 2) { offerThree(); break }
+      if (mt > SPOTLIGHT * offer.length * ROUNDS) { offerThree(); break }
       if (mt > 0.6 && tap()) { hero = actor(offer[sel], HX); sfx.yay(); burst(slotX(sel), 330, 40, RAINBOW, 480, 'star'); go('chosen') } break }
     case 'chosen': if (mt > 1.6) startLevel(); break
     case 'travel': {
