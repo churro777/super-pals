@@ -14,7 +14,7 @@ function fresh() {
   w.game.audio(); return w.game
 }
 const seed = n => { Math.random = () => { n = (n + 0x6d2b79f5) | 0; let t = Math.imul(n ^ (n >>> 15), 1 | n); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296 } }
-const teams = new Set(), powers = new Set()
+const tally = {}, teams = new Set(), powers = new Set()
 function play(n, every) {
   seed(n); const g = fresh(); let next = 0, i = 0
   for (let t = 0; t < 3600; t += 1 / 60) {
@@ -24,15 +24,24 @@ function play(n, every) {
     if (s.mode == 'pick') { assert.equal(s.offer.length, 3); assert.equal(new Set(s.offer.map(h => h.pow)).size, 3); assert(!s.offer.some(h => s.team.includes(h.name))) }
     if (s.hero) powers.add(s.hero.pow)
     if (s.mode == 'party') { assert.equal(new Set(s.team).size, 5); teams.add([...s.team].sort().join()) }
-    if (s.runs) return t
+    if (s.runs) { for (const k in g.shots) { const q = tally[k] ??= [0, 0]; q[0] += g.shots[k][0]; q[1] += g.shots[k][1] } return t }
   }
   assert.fail(`seed ${n}, every ${every}s: stuck at ${JSON.stringify(g.s)}`)
 }
 for (const [name, every] of [['mashing', 0.12], ['steady', 1], ['slow', 3.1]]) {
-  const ts = Array.from({ length: 20 }, (_, n) => play(n, every)).sort((a, b) => a - b).map(t => (t / 60).toFixed(1))
-  console.log(name, `20 runs all finish: ${ts[0]} to ${ts[19]} min, middle ${ts[10]}`)
+  const ts = Array.from({ length: 12 }, (_, n) => play(n, every)).sort((a, b) => a - b).map(t => (t / 60).toFixed(1))
+  console.log(name, `12 runs all finish: ${ts[0]} to ${ts[11]} min, middle ${ts[6]}`)
 }
 console.log(teams.size, 'different teams,', powers.size, 'powers used'); assert.equal(powers.size, 10)
+// Final boss: watching for the opening must beat mashing.
+function finale(n, watch) {
+  seed(n); const g = fresh(); let k = 0; while (g.s.mode != 'finale') { if (k++ % 40 == 0) g.press(); g.step(1 / 60) }
+  let t = 0; for (; g.s.mode == 'finale'; t += 1 / 60) { assert(t < 600); if (watch ? g.s.good : k++ % 7 == 0) g.press(); g.step(1 / 60); if (k % 30 == 0) g.render() } return t
+}
+const avg = w => Array.from({ length: 12 }, (_, n) => finale(n, w)).reduce((a, b) => a + b) / 12, good = avg(true), mash = avg(false)
+console.log(`final boss: ${good.toFixed(0)}s when timed well, ${mash.toFixed(0)}s when mashing`); assert(mash > good * 1.3)
+// Pressing without looking must miss a lot, or timing doesn't matter.
+for (const k in tally) { const p = tally[k][1] / tally[k][0]; console.log(k.padEnd(7), 'blind presses that land:', Math.round(p * 100) + '%'); assert(p > 0.2 && p < 0.72, k) }
 seed(1); const g = fresh(); g.press(); g.step(1 / 60); let faces = new Set()
 for (let i = 0; i < 60 * 600; i++) { g.step(1 / 60); g.s.offer.forEach(h => faces.add(h.name)) }
 assert.equal(g.s.mode, 'pick'); assert.equal(faces.size, g.HEROES.length); console.log('idle 10 min ok, every hero got offered')

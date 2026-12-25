@@ -7,10 +7,10 @@
 <script>
 'use strict'
 // ---------- tuning ----------
-const STOPS = 14, TEAM = 5, VILLAIN_HP = 3, BOSS_HP = 14
+const STOPS = 9, TEAM = 5, VILLAIN_HP = 3, BOSS_HP = 12   // three rounds of 4 hits
 const SPOTLIGHT = 2, ROUNDS = 5   // seconds on each hero when picking, and times around before new ones step up
 const COOLDOWN = 0.75, IDLE = 13   // seconds without a press before baddies wander off
-const HELP_AFTER = 2       // misses before the next shot always lands
+const AIM = 80, EASIER = 0.2   // size of the target spot, and how much it grows after each miss
 const VOLUME = 0.35
 const H = 640, GY = 530, HX = 210, INK = '#20163a', TAU = Math.PI * 2
 const { sin, cos, abs, min, max, floor, PI, hypot } = Math
@@ -230,7 +230,7 @@ const MOVES = {
   roll: q => ({ x: 170 * sin(q * 1.2), r: 170 * sin(q * 1.2) / 45 }),
   zigzag: q => ({ x: 90 * (abs((q * 0.7) % 2 - 1) * 2 - 1), y: -60 * abs(sin(q * 4)) }),
 }
-const mkBad = (kind, x, big) => ({ kind, big, x, bx: x, y: GY, t: rand(0, 3), move: pick(Object.keys(MOVES)), v: rand(0.8, 1.1), s: big ? 1 : rand(0.85, 1.15), hue: kind.hue + pick([0, 0, 40, 90, 160, 220]), hat: pick(HATS), hp: big ? VILLAIN_HP : 1, st: 'play', ouch: 0, open: true, sink: 0, fade: 1, r: 0, o: 0 })
+const mkBad = (kind, x, big) => ({ kind, big, x, bx: x, y: GY, t: rand(0, 3), move: pick(AIMS[hero.def.pow] == 'low' ? LOW_MOVES : Object.keys(MOVES)), v: rand(0.8, 1.1), s: big ? 1 : rand(0.85, 1.15), hue: kind.hue + pick([0, 0, 40, 90, 160, 220]), hat: pick(HATS), hp: big ? VILLAIN_HP : 1, st: 'play', ouch: 0, open: true, sink: 0, fade: 1, r: 0, o: 0 })
 const mid = e => e.y - e.kind.h * e.s / 2
 
 // ---------- game state ----------
@@ -259,54 +259,79 @@ function nextStop() {
 function burst(x, y, n, cols, v = 300, kind = 'dot') { for (let i = 0; i < n; i++) { const a = rand(0, TAU), q = v * rand(0.3, 1.2); bits.push({ x, y, vx: cos(a) * q, vy: sin(a) * q - 100, c: cols[i % cols.length], r: rand(5, 11), l: rand(0.5, 1), kind }) } }
 
 // ---------- powers: s(f, dt, targets) moves the effect and lands hits; d(f) draws it ----------
-const nearest = es => es.filter(e => e.open).sort((a, b) => a.x - b.x)[0]
-const aim = (f, es) => nearest(es) || f.goal || { x: W - 300, y: GY, kind: { h: 120 }, s: 1 }
+// Every hero aims differently, and only a well-timed press lands.
+// sweep: a spot slides over the ground. nod: aim tilts up and down. low: only things near the ground get hit.
+const AIMS = { zap: 'sweep', lob: 'sweep', grow: 'sweep', boogie: 'sweep', magnet: 'sweep', magic: 'loop', shoot: 'hover', freeze: 'nod', stomp: 'low', dash: 'low' }
+const LOW_MOVES = ['hop', 'peek', 'hide', 'fly']   // so stompers and dashers have to time it too
+const aimR = () => AIM * (1 + EASIER * misses)
+const aimX = () => 555 + 285 * sin(T * 1.7)
+const aimY = a => AIMS[a.def.pow] == 'hover' ? a.y - 78 : AIMS[a.def.pow] == 'nod' ? GY - 130 - 120 * sin(T * 1.9) : GY - 115 - 85 * sin(T * 2.9)
+const under = (f, e) => (e.open || f.any) && (e.big ? 30 : 0) + f.r > abs(e.x - f.ax)
+const level = (f, e) => (e.open || f.any) && abs(mid(e) - f.ay) < f.r * 0.35 + e.kind.h * e.s * 0.28
+const low = (f, e) => (e.open || f.any) && e.y > GY - f.r * 0.6
+const bolt = (x0, y0, x1, y1) => { let x = x0, y = y0; for (let i = 1; i <= 6; i++) { const nx = x0 + (x1 - x0) * i / 6 + (i < 6 ? sin(i * 9 + floor(T * 18) * 3) * 30 : 0), ny = y0 + (y1 - y0) * i / 6; L([x, y, nx, ny], '#ffe14d', 10, 7); x = nx; y = ny } }
+function storm(x, y) { for (const [a, b, q] of [[-38, 6, 24], [36, 6, 25], [0, -8, 34]]) E(x + a, y + b, q * 1.2, q, '#6f7fc4'); E(x, y + 8, 48, 18, '#6f7fc4', 0) }
+function bigMagnet(x, y) { g.beginPath(); g.arc(x, y, 34, PI, 0); g.strokeStyle = INK; g.lineWidth = 30; g.stroke(); g.strokeStyle = '#ff5964'; g.lineWidth = 21; g.stroke(); for (const k of [-1, 1]) { R(x + k * 34 - 13, y - 3, 26, 22, 3, '#ff5964', 4); R(x + k * 34 - 13, y + 17, 26, 15, 3, '#e8edf2', 4) } }
+function drawAim(a) { // shows where the power will land; turns gold when a press would hit
+  const how = AIMS[a.def.pow], f = { ax: aimX(), ay: aimY(a), r: aimR() }, sweep = how == 'sweep'
+  const on = targets().some(e => sweep ? under(f, e) : how == 'loop' ? e.open && hypot(e.x - f.ax, mid(e) - f.ay) < f.r + 25 : how == 'low' ? low(f, e) : level(f, e)), c = on ? '#ffe14d' : '#ffffff'
+  if (sweep) {
+    if (a.def.pow == 'boogie') { g.globalAlpha = 0.35; P([f.ax - 14, -OY, f.ax + 14, -OY, f.ax + f.r, GY + 6, f.ax - f.r, GY + 6], RAINBOW[floor(T * 4) % 6], 0); g.globalAlpha = 1 }
+    g.globalAlpha = 0.55; E(f.ax, GY + 6, f.r, 17, c, 0); g.globalAlpha = 1; E(f.ax, GY + 6, f.r, 17, null, on ? 6 : 3)
+    if (a.def.pow == 'zap') storm(f.ax, GY - 370); if (a.def.pow == 'magnet') bigMagnet(f.ax, GY - 370)
+  } else if (how == 'loop') { g.globalAlpha = 0.4; E(f.ax, f.ay, f.r, f.r, c, 0); g.globalAlpha = 1; star(f.ax, f.ay, 24, c, 5, 0.45, 4, T * 3) }
+  else if (how == 'low') { g.globalAlpha = 0.7; for (let i = 0; i < 7; i++) { const x = a.x + 90 + ((i * 80 + T * 160) % 560); P([x, GY + 14, x + 26, GY + 26, x, GY + 38], c, 3) } g.globalAlpha = 1 }
+  else { g.globalAlpha = 0.8; for (let i = 0; i < 9; i++) { const k = (i + (T * 3) % 1) / 9, y0 = how == 'nod' ? GY - 95 : f.ay; E(a.x + 100 + k * 640, y0 + (f.ay - y0) * min(1, k * 1.8), 8, 8, c, 3) } g.globalAlpha = 1 }
+}
 const POW = {
   zap: { dur: 0.45, snd() { hiss(4000, 500, 0.3, 0.8); tone(90, 45, 0.5, 0.8, 'sine') },
-    s(f, dt, es) { if (f.t > 0.08) es.forEach(e => e.open && hit(f, e)) },
-    d(f) { const to = f.hits.length ? f.hits : [aim(f, [])]; for (const e of to) { let x = f.a.x + 40, y = GY - 150; const tx = e.x, ty = mid(e); for (let i = 1; i <= 7; i++) { const nx = f.a.x + 40 + (tx - f.a.x - 40) * i / 7, ny = GY - 150 + (ty - GY + 150) * i / 7 + (i < 7 ? sin(i * 9 + floor(T * 18) * 3) * 36 : 0); L([x, y, nx, ny], '#ffe14d', 9, 7); x = nx; y = ny } } } },
+    s(f, dt, es) { if (f.t > 0.08) es.forEach(e => under(f, e) && hit(f, e)) },
+    d(f) { storm(f.ax, GY - 370); bolt(f.ax, GY - 340, f.ax, f.goal ? GY - 200 : GY); E(f.ax, GY + 4, f.r * (0.4 + f.t), 14, '#ffe14d90', 0) } },
   shoot: { dur: 1, snd() { hiss(500, 2600, 0.3, 0.6); tone(300, 900, 0.2, 0.3) },
-    i(f) { f.x = f.a.x + 90; f.y = f.a.y - 78 },
-    s(f, dt, es) { f.x += 1100 * dt; f.y = max(f.y, 40); es.forEach(e => e.open && abs(f.x - e.x) < 70 && abs(f.y - mid(e)) < 60 + e.kind.h * e.s * 0.35 && (hit(f, e), f.t = 9)); if (f.goal && f.x > f.goal.x - 60) f.t = 9 },
+    i(f) { f.x = f.a.x + 90; f.y = f.ay },
+    s(f, dt, es) { f.x += 1100 * dt; f.y = max(f.y, 40); es.forEach(e => abs(f.x - e.x) < 70 && level(f, e) && (hit(f, e), f.t = 9)); if (f.goal && f.x > f.goal.x - 60) f.t = 9 },
     d(f) { P([f.x - 30, f.y - 8, f.x - 30, f.y + 8, f.x - 58 - sin(T * 50) * 10, f.y], '#ffb52e', 0); P([f.x - 34, f.y - 20, f.x - 14, f.y, f.x - 34, f.y + 20], '#ff5964', 4); R(f.x - 32, f.y - 11, 50, 22, 11, '#fff'); E(f.x + 14, f.y, 13, 11, '#ff5964', 4) } },
   stomp: { dur: 1.05, snd() { tone(200, 420, 0.18, 0.3); setT(0.22, sfx.thud) },
-    s(f, dt, es) { f.a.hop = f.t < 0.25 ? sin(f.t / 0.25 * PI) * 90 : 0; if (f.t > 0.25 && !f.b) { f.b = 1; shake = 0.25 } f.x = f.a.x + 60 + 1100 * max(0, f.t - 0.25); if (f.b) es.forEach(e => e.open && abs(f.x - e.x) < 70 && e.y > GY - 100 && hit(f, e)) },
+    s(f, dt, es) { f.a.hop = f.t < 0.25 ? sin(f.t / 0.25 * PI) * 90 : 0; if (f.t > 0.25 && !f.b) { f.b = 1; shake = 0.25 } f.x = f.a.x + 60 + 1100 * max(0, f.t - 0.25); if (f.b) es.forEach(e => e.open && abs(f.x - e.x) < 70 && low(f, e) && hit(f, e)) },
     d(f) { if (f.b) for (let i = 0; i < 4; i++) { const x = f.x - i * 46, h = 70 - i * 15; P([x - 26, GY, x - 8, GY - h, x + 26, GY], ['#fff', '#cfeeff', '#a9dcff', '#8fc8ef'][i], 4) } } },
-  grow: { dur: 0.95, snd() { tone(150, 700, 0.3, 0.5); setT(0.42, sfx.thud) },
-    s(f, dt, es) { const p = f.t < 0.3 ? ease(f.t / 0.3) : f.t < 0.6 ? 1 : max(0, 1 - ease(clamp((f.t - 0.6) / 0.3, 0, 1))); f.a.big = 1 + p * 2.6; f.a.dx = p * (f.goal ? 60 : 260); f.a.hop = f.t < 0.42 ? sin(f.t / 0.42 * PI) * 80 : 0; if (f.t > 0.42 && !f.b) { f.b = 1; shake = 0.3; es.forEach(e => e.open && e.x < f.a.x + 640 && hit(f, e)) } },
-    end(f) { f.a.big = 1; f.a.dx = 0; f.a.hop = 0 }, d(f) { if (f.b) for (let i = 0; i < 6; i++) E(f.a.x + 60 + i * 75, GY - 4, 20 + f.t * 24, 11, '#ffffffb0', 0) } },
-  lob: { dur: 0.75, snd() { tone(300, 800, 0.25, 0.4, 'sine'); setT(0.6, () => hiss(700, 200, 0.2, 0.9)) },
-    i(f, es) { const e = aim(f, es); f.x0 = f.a.x + 50; f.x1 = e.x; f.y0 = f.a.y - 90; f.y1 = f.goal ? mid(e) : GY - 50 },
-    s(f, dt, es) { const p = min(1, f.t / 0.6); f.x = f.x0 + (f.x1 - f.x0) * p; f.y = f.y0 + (f.y1 - f.y0) * p - sin(p * PI) * 230; if (p == 1 && !f.b) { f.b = 1; burst(f.x, f.y, 14, ['#fff', '#ffe9b0', '#ff8fa3'], 320); es.forEach(e => e.open && abs(e.x - f.x) < 130 && hit(f, e)) } },
-    d(f) { if (!f.b) at(f.x, f.y, f.t * 9, 1.2, pie); else E(f.x, f.y, 60, 40, '#fff8', 0) } },
+  grow: { dur: 0.95, snd() { tone(150, 700, 0.3, 0.5); setT(0.36, sfx.thud) },
+    s(f, dt, es) { const p = f.t < 0.3 ? ease(f.t / 0.3) : f.t < 0.6 ? 1 : max(0, 1 - ease(clamp((f.t - 0.6) / 0.3, 0, 1))); f.a.big = 1 + p * 1.6; f.a.dx = p * (f.goal ? 60 : f.ax - f.a.hx); f.a.hop = f.t < 0.36 ? sin(f.t / 0.36 * PI) * 150 : 0; if (f.t > 0.36 && !f.b) { f.b = 1; shake = 0.3; es.forEach(e => under(f, e) && hit(f, e)) } },
+    end(f) { f.a.big = 1; f.a.dx = 0; f.a.hop = 0 }, d(f) { if (f.b && !f.goal) for (const k of [-1, 1]) for (let i = 1; i < 3; i++) E(f.ax + k * i * 55, GY - 4, 16 + f.t * 24, 11, '#ffffffb0', 0) } },
+  lob: { dur: 0.65, snd() { tone(300, 800, 0.25, 0.4, 'sine'); setT(0.4, () => hiss(700, 200, 0.2, 0.9)) },
+    i(f) { f.x0 = f.a.x + 50; f.x1 = f.ax; f.y0 = f.a.y - 90; f.y1 = f.goal ? mid(f.goal) : GY - 40 },
+    s(f, dt, es) { const p = min(1, f.t / 0.4); f.x = f.x0 + (f.x1 - f.x0) * p; f.y = f.y0 + (f.y1 - f.y0) * p - sin(p * PI) * 200; if (p == 1 && !f.b) { f.b = 1; burst(f.x, f.y, 14, ['#fff', '#ffe9b0', '#ff8fa3'], 320); es.forEach(e => under(f, e) && hit(f, e)) } },
+    d(f) { if (!f.b) at(f.x, f.y, f.t * 9, 1.2, pie); else E(f.x, f.y + 20, f.r * 0.8, 24, '#fffc', 0) } },
   dash: { dur: 0.75, snd() { hiss(300, 3000, 0.35, 0.8); hiss(3000, 300, 0.35, 0.6, 0.35) },
-    s(f, dt, es) { const p = min(1, f.t / 0.7), far = (f.goal ? f.goal.x : W - 60) - f.a.hx; f.a.dx = sin(p * PI) * far; f.a.spin += dt * 25; const x = f.a.hx + f.a.dx; es.forEach(e => e.open && abs(e.x - x) < 100 && e.y > GY - 150 && hit(f, e)) },
+    s(f, dt, es) { const p = min(1, f.t / 0.7), far = (f.goal ? f.goal.x : W - 60) - f.a.hx; f.a.dx = sin(p * PI) * far; f.a.spin += dt * 25; const x = f.a.hx + f.a.dx; es.forEach(e => f.t < 0.35 && abs(e.x - x) < 80 && low(f, e) && hit(f, e)) },
     end(f) { f.a.dx = 0; f.a.spin = 0 }, d(f) { for (let i = 1; i < 7; i++) E(f.a.hx + f.a.dx - i * 28 * (f.t < 0.35 ? 1 : -1), GY - 26 - (i % 3) * 34, 26, 6, '#d9fbffc0', 0) } },
   freeze: { dur: 0.75, snd() { hiss(6000, 2500, 0.55, 0.6); [1568, 1976, 2349].forEach((n, i) => tone(n, n, 0.15, 0.15, 'sine', i * 0.08)) },
-    s(f, dt, es) { f.x = f.a.x + 70 + 1150 * f.t; es.forEach(e => e.open && e.x < f.x && mid(e) > GY - 215 && hit(f, e)) },
-    d(f) { for (let i = 0; i < 22; i++) { const q = (i * 0.618) % 1, x = f.a.x + 70 + (f.x - f.a.x - 70) * q; star(x, GY - 90 + sin(i * 7.3 + T * 5) * (20 + 110 * q), 9 + 13 * q, i % 2 ? '#fff' : '#9fe3ff', 6, 0.35, 0, T * 3 + i) } } },
-  boogie: { dur: 0.9, snd() { [0, 3, 5, 3, 7].forEach((n, i) => tone(PENTA[n], PENTA[n], 0.12, 0.35, 'square', i * 0.09)) },
-    s(f, dt, es) { f.x = 1300 * f.t; es.forEach(e => e.open && e.x - f.a.x < f.x && hit(f, e)) },
-    d(f) { for (let i = 0; i < 3; i++) { const r = f.x - i * 90; if (r > 0) { g.beginPath(); g.arc(f.a.x + 40, GY - 90, r, -0.75, 0.45); g.strokeStyle = RAINBOW[(i * 2 + 3) % 6]; g.lineWidth = 13; g.globalAlpha = 0.75; g.stroke(); g.globalAlpha = 1 } } for (let i = 0; i < 5; i++) note(f.a.x + f.x * (0.3 + i * 0.14), GY - 120 + sin(i * 3 + T * 8) * 70, RAINBOW[i]) } },
-  magnet: { dur: 0.8, snd() { tone(120, 480, 0.4, 0.35, 'sawtooth'); setT(0.42, () => tone(900, 700, 0.2, 0.5, 'square')) },
-    i(f, es) { f.e = nearest(es) },
-    s(f, dt, es) { const e = f.e; if (f.b) return; if (e && !e.big && e.st == 'play') { e.held = 1; e.x += (f.a.x + 90 - e.x) * min(1, dt * 11); e.y += (GY - 20 - e.y) * min(1, dt * 11) } if (f.t > 0.42) { f.b = 1; if (e) { e.held = 0; hit(f, e) } } },
-    d(f) { const e = f.e || aim(f, []), n = 6; if (!f.b) for (let i = 0; i < n; i++) { const p = 1 - ((i / n + T * 2.5) % 1), x = f.a.x + 30 + (e.x - f.a.x - 30) * p, y = GY - 180 + (mid(e) - GY + 180) * p; g.beginPath(); g.arc(x, y, 16 + p * 20, PI - 1, PI + 1); g.strokeStyle = i % 2 ? '#ff5964' : '#fff'; g.lineWidth = 8; g.lineCap = 'round'; g.stroke() } else star(f.a.x + 95, GY - 80, 46 * (1.2 - f.t), '#ffe14d', 8, 0.5, 4) } },
-  magic: { dur: 0.75, snd() { for (let i = 0; i < 7; i++) tone(700 + i * 160, 760 + i * 160, 0.12, 0.22, 'sine', i * 0.05) },
-    i(f, es) { f.e = nearest(es) || aim(f, []); f.x0 = f.a.x + 60; f.x = f.x0; f.y = GY - 120 },
-    s(f, dt, es) { const p = min(1, f.t / 0.5); f.x = f.x0 + (f.e.x - f.x0) * p; f.y = GY - 120 + (mid(f.e) - GY + 120) * p - sin(p * PI) * 90; if (Math.random() < 0.7) bits.push({ x: f.x, y: f.y, vx: rand(-60, 60), vy: rand(-60, 60), c: pick(RAINBOW), r: 7, l: 0.5, kind: 'star' }); if (p == 1 && !f.b) { f.b = 1; if (es.includes(f.e)) hit(f, f.e) } },
+    s(f, dt, es) { f.x = f.a.x + 70 + 1150 * f.t; es.forEach(e => e.x < f.x && level(f, e) && hit(f, e)) },
+    d(f) { for (let i = 0; i < 22; i++) { const q = (i * 0.618) % 1, x = f.a.x + 70 + (f.x - f.a.x - 70) * q; star(x, GY - 95 + (f.ay - GY + 95) * min(1, q * 1.8) + sin(i * 7.3 + T * 5) * (14 + 34 * q), 9 + 13 * q, i % 2 ? '#fff' : '#9fe3ff', 6, 0.35, 0, T * 3 + i) } } },
+  boogie: { dur: 0.7, snd() { [0, 3, 5, 3, 7].forEach((n, i) => tone(PENTA[n], PENTA[n], 0.12, 0.35, 'square', i * 0.07)) },
+    s(f, dt, es) { if (f.t > 0.12) es.forEach(e => under(f, e) && hit(f, e)) },
+    d(f) { if (!f.goal) { g.globalAlpha = 0.6; P([f.ax - 20, -OY, f.ax + 20, -OY, f.ax + f.r, GY + 6, f.ax - f.r, GY + 6], RAINBOW[floor(T * 14) % 6], 0); g.globalAlpha = 1 } for (let i = 0; i < 6; i++) { const k = clamp(f.t * 2.4 - i * 0.12, 0, 1); note(f.a.x + 40 + (f.ax - f.a.x - 40) * k, GY - 130 - sin(k * PI) * 90 + sin(i * 3 + T * 8) * 20, RAINBOW[i]) } } },
+  magnet: { dur: 0.7, snd() { tone(120, 480, 0.35, 0.35, 'sawtooth'); setT(0.36, () => tone(900, 700, 0.2, 0.5, 'square')) },
+    i(f, es) { f.e = es.filter(e => under(f, e)) },
+    s(f, dt) { if (f.b) return; for (const e of f.e) if (!e.big && e.st == 'play') { e.held = 1; e.x += (f.ax - e.x) * min(1, dt * 12); e.y += (GY - 215 - e.y) * min(1, dt * 12) } if (f.t > 0.36) { f.b = 1; for (const e of f.e) { e.held = 0; hit(f, e) } } },
+    d(f) { const top = GY - 370; bigMagnet(f.ax, top); if (!f.b) for (let i = 0; i < 5; i++) { const p = 1 - ((i / 5 + T * 2.5) % 1); g.beginPath(); g.arc(f.ax, top + 40 + p * 300, 18 + p * (f.r - 18), PI + 0.5, TAU - 0.5); g.strokeStyle = i % 2 ? '#ff5964' : '#fff'; g.lineWidth = 8; g.lineCap = 'round'; g.stroke() } else if (f.hits.length) star(f.ax, top + 80, 50 * (1.2 - f.t), '#ffe14d', 8, 0.5, 4) } },
+  magic: { dur: 0.6, snd() { for (let i = 0; i < 7; i++) tone(700 + i * 160, 760 + i * 160, 0.12, 0.22, 'sine', i * 0.04) },
+    i(f) { f.x0 = f.a.x + 60; f.x = f.x0; f.y = GY - 120 },
+    s(f, dt, es) { const p = min(1, f.t / 0.22); f.x = f.x0 + (f.ax - f.x0) * p; f.y = GY - 120 + (f.ay - GY + 120) * p; if (Math.random() < 0.7) bits.push({ x: f.x, y: f.y, vx: rand(-60, 60), vy: rand(-60, 60), c: pick(RAINBOW), r: 7, l: 0.5, kind: 'star' }); if (p == 1 && !f.b) { f.b = 1; burst(f.x, f.y, 14, RAINBOW, 300, 'star'); es.forEach(e => (e.open || f.any) && hypot(e.x - f.ax, mid(e) - f.ay) < f.r + 25 && hit(f, e)) } },
     d(f) { if (!f.b) star(f.x, f.y, 26, '#ffe14d', 5, 0.45, 4, T * 9) } },
 }
 const note = (x, y, c) => { L([x + 9, y, x + 9, y - 34], c, 5, 6); L([x + 9, y - 34, x + 24, y - 26], c, 6, 6); E(x, y, 11, 8, c, 4, -0.3) }
+const shots = {}   // tries and hits per power, for the test
 let timers = []; const setT = (t, f) => timers.push({ t, f })
 function fire(a, goal) {
-  const p = POW[a.def.pow], f = { a, p, t: 0, hits: [], goal, sure: !goal && ++misses > HELP_AFTER }
+  const p = POW[a.def.pow], f = { a, p, t: 0, hits: [], goal, r: goal ? AIM : aimR(), ax: goal ? goal.x : aimX(), ay: goal ? mid(goal) : aimY(a), any: misses > 6 }
+  if (!goal) { misses++; const q = shots[a.def.pow] ??= [0, 0]; q[0]++; f.count = q }
   a.act = 1; if (p.i) p.i(f, goal ? [] : targets()); p.s(f, 0, []); p.snd(); fx.push(f)
 }
 const targets = () => bads.filter(e => e.st == 'play')
 const OUT = { freeze: 'ice', boogie: 'dance', magic: 'silly' }
 function hit(f, e) {
   if (f.hits.includes(e) || e.st != 'play') return
+  if (!f.hits.length) f.count[1]++
   f.hits.push(e); misses = 0; e.hp--; e.ouch = 0.5; sfx.hit(); burst(e.x, mid(e), 12, ['#fff', '#ffe14d', f.a.def.c], 330, 'star')
   if (e.hp <= 0) { e.st = OUT[f.a.def.pow] || 'fly'; e.ot = 0; e.open = false; e.held = 0; e.silly = floor(rand(0, 3)); if (e.big) { sfx.yay(); burst(e.x, mid(e), 40, RAINBOW, 520, 'star') } }
 }
@@ -328,7 +353,7 @@ function moveBads(dt) {
 function moveFx(dt) {
   for (const f of fx) {
     f.t += dt; f.p.s(f, dt, f.goal ? [] : targets())
-    if (f.t >= f.p.dur) { f.dead = 1; f.p.end?.(f); if (f.sure && !f.hits.length) { const e = targets().sort((a, b) => a.x - b.x)[0]; if (e) hit(f, e) } }
+    if (f.t >= f.p.dur) { f.dead = 1; f.p.end?.(f) }
   }
   fx = fx.filter(f => !f.dead)
 }
@@ -366,11 +391,9 @@ function step(dt) {
         if (mt > 1.6 && tap()) { cd = COOLDOWN; fire(hero, bossGoal()); boss.shot = mt; setT(0.6, () => { sfx.boing(); boss.ouch = 0.4; burst(boss.x - 80 * boss.s, GY - 170 * boss.s, 14, ['#fff', '#cfd8ff'], 380) }); setT(1.1, () => sfx.laugh(1.6)) }
         else if (mt > IDLE) { boss.shot = mt; sfx.laugh(1.6) } }
       else { const q = mt - boss.shot - 2.3; if (q > 0) boss.y = GY - 900 * q * q; if (q > 1.2) { bads = []; hero.x = hero.hx = HX; team.push(hero); hero = null; line(); sfx.yay(); burst(W / 2, 250, 50, RAINBOW, 560, 'star'); go('join') } } break }
-    case 'join': if (mt > 3) { lv++; if (lv < TEAM) { offerThree(); go('pick') } else { place = places[TEAM]; boss.s = 1.32; boss.x = W - 270; boss.y = -50; boss.hp = BOSS_HP; newTune(); sfx.laugh(1.9); line(); go('finaleIn') } } break
+    case 'join': if (mt > 3) { lv++; if (lv < TEAM) { offerThree(); go('pick') } else { place = places[TEAM]; boss.s = 1.32; boss.x = W - 270; boss.y = -50; boss.hp = BOSS_HP; newTune(); sfx.laugh(1.9); line(); boss.miss = 0; boss.dazed = 0; boss.tries = 0; bossReset(); go('finaleIn') } } break
     case 'finaleIn': boss.y = -50 + (GY + 50) * ease(min(1, mt / 1.8)); if (mt >= 1.8 && mt - dt < 1.8) { shake = 0.6; sfx.thud() } if (mt > 2.6) go('finale'); break
-    case 'finale':
-      if (boss.hp > 2 && tap()) { cd = 0.95; team.forEach(a => { fire(a, bossGoal()) }); setT(0.5, () => { boss.hp--; boss.ouch = 0.35; sfx.hit(); burst(boss.x - 70, GY - 220, 18, RAINBOW, 420, 'star') }) }
-      if (boss.hp <= 2 && !fx.length) { sfx.laugh(1.9); go('slam') } break
+    case 'finale': bossFight(dt, tap); break
     case 'slam': if (mt > 1 && !ups) { ups = -1; shake = 0.6; sfx.thud(); sfx.fall(); team.forEach(a => { a.down = 1; a.mood = 'ouch' }) } if (mt > 2.2) { ups = 0; go('getup') } break
     case 'getup': if (tap()) { cd = 0.35; const a = team[ups]; a.down = 0; a.mood = 'happy'; sfx.up(ups); burst(a.x, GY - 80, 18, [a.def.c, '#fff'], 300, 'star'); if (++ups == TEAM) { ups = 0; cd = 0.8; go('glow') } } break
     case 'glow': if (mt > 0.8 && tap()) { sfx.beam(); go('beam') } break
@@ -381,6 +404,46 @@ function step(dt) {
   }
 }
 let stopT = 0
+// Final boss: 1) attack when the shield drops, 2) attack when the jumper lands dizzy, 3) blast the ball back.
+// Wrong moment? The team gets bounced and has to catch its breath. Every miss makes the next chance longer.
+const TEAM_X = 470
+const round = () => min(2, floor((BOSS_HP - boss.hp) / 4))
+const chance = () => 1.15 + 0.3 * boss.miss
+const ballZone = () => 700 + 45 * boss.miss
+const bossOpen = () => round() < 2 ? boss.c > boss.wait : !!boss.ball && !boss.ball.back && boss.ball.x < ballZone()
+function bossReset() { boss.c = 0; boss.ball = null; boss.wait = rand(1.5, 2.6); boss.struck = false }
+function bounced() { boss.miss++; boss.dazed = 1; cd = 1.5; buf = 0; sfx.boing(); team.forEach(a => { a.mood = 'ouch' }) }
+function bossHurt() {
+  const was = round(); boss.hp--; boss.miss = 0; boss.ouch = 0.6; shake = 0.25; sfx.hit(); burst(boss.x - 70, GY - 220, 26, RAINBOW, 460, 'star')
+  bossReset(); boss.y = GY; if (boss.hp <= 0) { sfx.laugh(1.9); go('slam') } else if (round() != was) { sfx.laugh(1.6); boss.c = -1.2 }
+}
+function bossFight(dt, tap) {
+  boss.c += dt
+  if (boss.dazed > 0 && (boss.dazed -= dt) <= 0) team.forEach(a => { a.mood = 'happy' })
+  const n = round(), W0 = boss.wait
+  if (n == 1) { boss.y = boss.c > 0 && boss.c < W0 ? GY - 330 * abs(sin(boss.c / W0 * PI * 2)) : GY; if (boss.c >= W0 && boss.c - dt < W0) { shake = 0.45; sfx.thud() } }
+  if (n == 2) {
+    if (!boss.ball && boss.c > 0.9 && !boss.struck) { boss.ball = { x: boss.x - 130, v: rand(270, 400) }; tone(200, 500, 0.3, 0.4) }
+    const b = boss.ball
+    if (b && b.back) { b.x += 1300 * dt; if (b.x > boss.x - 90) return bossHurt() }
+    else if (b) { b.x -= b.v * dt; if (b.x < TEAM_X) { burst(b.x, GY - 90, 16, ['#fff', boss.def.c], 320); bounced(); bossReset() } }
+  } else if (boss.c > W0 + chance() && !boss.struck) bossReset()
+  if (boss.struck || boss.c < 0 || !tap()) return
+  const good = bossOpen(); cd = 1; boss.tries = (boss.tries || 0) + 1; team.forEach(a => fire(a, { x: boss.x - 60 * boss.s, y: GY - 80, kind: { h: 200 }, s: boss.s }))
+  if (!good) { cd = 1.5; setT(0.4, () => { if (mode == 'finale') { burst(boss.x - 150, GY - 200, 12, ['#fff', '#cfd8ff'], 380); bounced() } }) }
+  else if (n == 2) { boss.ball.back = 1; sfx.up(3) }
+  else { boss.struck = true; setT(0.4, bossHurt) }
+}
+function drawFight() {
+  const n = round(), open = bossOpen() || boss.struck, x = boss.x - 10, y = boss.y - 200 * boss.s
+  if (boss.c < 0) return
+  if (n == 0 && !open) { g.globalAlpha = boss.wait - boss.c < 0.4 ? 0.2 + 0.2 * abs(sin(T * 14)) : 0.45; E(x, y, 262, 290, '#7fd4ff', 0); g.globalAlpha = 1; E(x, y, 262, 290, null, 9); L([x - 190, y - 110, x - 165, y - 175, x - 110, y - 215], '#fff', 12, 0) }
+  if (n < 2 && open) { star(x - 20, boss.y - 130, 50 + sin(T * 12) * 7, '#ffe14d', 5, 0.5, 6); for (let i = 0; i < 4; i++) star(x + cos(T * 4 + i * 1.57) * 120, max(40, boss.y - 385 * boss.s) + sin(T * 4 + i * 1.57) * 18, 17, '#ffe14d', 5, 0.45, 4) }
+  if (n == 2) {
+    const z = ballZone(), c = open ? '#ffe14d' : '#ffffff'; g.globalAlpha = 0.55; E((TEAM_X + z) / 2, GY + 8, (z - TEAM_X) / 2, 19, c, 0); g.globalAlpha = 1; E((TEAM_X + z) / 2, GY + 8, (z - TEAM_X) / 2, 19, null, open ? 7 : 3)
+    if (boss.ball) { shadow(boss.ball.x, 44); star(boss.ball.x, GY - 90, 62, boss.def.c, 10, 0.7, 5, T * (boss.ball.back ? 12 : -5)); face(boss.ball.x, GY - 98, 13, -1, boss.ball.back ? 'ouch' : 'mean') }
+  }
+}
 const line = () => team.forEach((a, i) => { a.x = a.hx = LINE[i][0]; a.mood = 'happy'; a.down = 0 })
 const slotX = i => W / 2 + (i - (offer.length - 1) / 2) * min(320, W / 3.2)
 
@@ -462,18 +525,19 @@ function render() {
   backdrop()
   const last = ['finaleIn', 'finale', 'slam', 'getup', 'glow', 'beam', 'party'].includes(mode)
   if (mode == 'loom' || last) drawBoss()
+  if (mode == 'finale') drawFight()
   bads.forEach(drawBad)
   if (last) {
     const glow = mode == 'glow' || mode == 'beam'
     if (mode == 'beam') { const w = min(1, mt * 2.5), end = 480 + (boss.x - 480) * w, fat = min(1, mt * 2) * (mt > 2.6 ? max(0, 1 - (mt - 2.6) / 0.4) : 1); RAINBOW.forEach((c, i) => { g.beginPath(); for (let x = 440; x <= end; x += 20) g.lineTo(x, GY - 230 + (i - 2.5) * 26 * fat + sin(x / 60 - T * 12) * 8 + (x - 440) * 0.03); g.strokeStyle = c; g.lineWidth = 28 * fat + 0.1; g.lineCap = 'round'; g.stroke() }); heart(end, GY - 210, 50 * fat, '#fff', 5) }
     const order = [1, 3, 0, 4, 2]
     if (glow) { g.globalAlpha = 0.45 + sin(T * 6) * 0.15; order.forEach(i => { const a = team[i]; E(a.x, GY - 80 + LINE[i][1] * 0.6, 88, 112, RAINBOW[i], 0) }); g.globalAlpha = 1 }
-    order.forEach(i => { const a = team[i], b = mode == 'party' ? abs(sin(T * 7 + i)) * 34 : 0, oy = LINE[i][1]; at(0, oy * 0.6, 0, 1, () => { if (!a.down) shadow(a.x + a.dx, 42 * a.big); drawHero(glow ? { ...a, act: 1 } : a, a.x + a.dx, a.y - a.hop - b, 0.86, mode == 'party' ? sin(T * 7 + i) * 0.15 : 0) }) })
+    order.forEach(i => { const a = team[i], b = mode == 'party' ? abs(sin(T * 7 + i)) * 34 : mode == 'finale' && boss.dazed > 0 ? abs(sin(boss.dazed * PI)) * 40 : 0, oy = LINE[i][1]; at(0, oy * 0.6, 0, 1, () => { if (!a.down) shadow(a.x + a.dx, 42 * a.big); drawHero(glow ? { ...a, act: 1 } : a, a.x + a.dx, a.y - a.hop - b, 0.86, mode == 'party' ? sin(T * 7 + i) * 0.15 : 0) }) })
     if (glow) for (let i = 0; i < 4; i++) { const p = team.map(a => a.x).sort((a, b) => a - b); heart((p[i] + p[i + 1]) / 2, GY - 190 - sin(T * 4 + i) * 12, 13, '#ff70a6', 4) }
-    if (mode == 'finale') for (let i = 0; i < BOSS_HP - 2; i++) heart(W - 50 - i * 30, 40, 11, i < boss.hp - 2 ? '#ff5964' : '#ffffff40', 3)
+    if (mode == 'finale') for (let i = 0; i < BOSS_HP; i++) heart(W / 2 + (i - (BOSS_HP - 1) / 2) * 34 + (floor(i / 4) - 1) * 18, 36, 12, i < boss.hp ? '#ff5964' : '#ffffff40', 3)
     if (mode == 'getup' && mt > 0.4) { const a = team[ups]; P([a.x - 74, GY - 150 + sin(T * 8) * 10, a.x - 34, GY - 150 + sin(T * 8) * 10, a.x - 54, GY - 116 + sin(T * 8) * 10], '#ffe14d') }
     if (mode == 'party') text('SUPER PALS!', W / 2, 120, 90, RAINBOW[floor(T * 4) % 6])
-  } else if (hero) { shadow(hero.x + hero.dx, 42 * hero.big); drawHero(hero); const v = bads.find(e => e.big && e.st == 'play'); if (v && mode == 'fight') for (let i = 0; i < VILLAIN_HP; i++) heart(W / 2 + (i - 1) * 60, 50, 20, i < v.hp ? '#ff5964' : '#ffffff40', 5) }
+  } else if (hero) { if (mode == 'fight' && targets().length && !fx.length) drawAim(hero); shadow(hero.x + hero.dx, 42 * hero.big); drawHero(hero); const v = bads.find(e => e.big && e.st == 'play'); if (v && mode == 'fight') for (let i = 0; i < VILLAIN_HP; i++) heart(W / 2 + (i - 1) * 60, 50, 20, i < v.hp ? '#ff5964' : '#ffffff40', 5) }
   fx.forEach(f => f.p.d(f)); drawBits()
   if (mode == 'loom' && mt > 1.4 || mode == 'finaleIn' && mt > 1.8) text(boss.def.name, W / 2, 100, 60, boss.def.c)
   if (mode == 'fight' && stop == STOPS && mt < 2) text(villains[lv].name, W / 2, 130, 54, '#fff')
@@ -487,6 +551,6 @@ addEventListener('keydown', e => { if (e.key == 'Escape' || e.metaKey || e.ctrlK
 addEventListener('pointerdown', e => { e.preventDefault(); input() })
 addEventListener('contextmenu', e => e.preventDefault())
 document.addEventListener('visibilitychange', () => { if (ac) document.hidden ? ac.suspend() : ac.resume() })
-window.game = { audio, press, step, render, HEROES, HENCH, VILL, BIG, get s() { return { mode, mt, lv, stop, runs, offer, sel, team: team.map(a => a.def.name), hero: hero?.def, boss: boss?.def.name } } }
+window.game = { shots, audio, press, step, render, HEROES, HENCH, VILL, BIG, get s() { return { mode, mt, lv, stop, runs, offer, sel, team: team.map(a => a.def.name), hero: hero?.def, boss: boss?.def.name, round: boss && round(), good: mode == 'finale' && boss.c > 0 && cd <= 0 && !boss.struck && bossOpen() } } }
 if (window.innerWidth) { size(); addEventListener('resize', size); let prev = performance.now(); const frame = now => { const dt = min(0.05, max(0, now - prev) / 1000); prev = now; if (!window.PAUSE) step(dt); render(); requestAnimationFrame(frame) }; requestAnimationFrame(frame) }
 </script></body></html>
