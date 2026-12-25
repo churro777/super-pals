@@ -33,6 +33,17 @@ for (const [name, every] of [['mashing', 0.12], ['steady', 1], ['slow', 3.1]]) {
   console.log(name, `12 runs all finish: ${ts[0]} to ${ts[11]} min, middle ${ts[6]}`)
 }
 console.log(teams.size, 'different teams,', powers.size, 'powers used'); assert.equal(powers.size, 10)
+// The aim must never jump: it holds still while a power fires, then carries on from there.
+for (let n = 0; n < 12; n++) {
+  seed(n); const g = fresh(); let was = null, k = 0, held = 0
+  while (g.s.lv < 1 && k < 60 * 300) {
+    if (k++ % 50 == 0) g.press(); g.step(1 / 60); const s = g.s, on = s.mode == 'fight'
+    if (on && was) { const d = Math.hypot(s.aim[0] - was.aim[0], s.aim[1] - was.aim[1]); assert(d < 14, `aim jumped ${d} for ${s.hero.name}`); if (s.firing && was.firing) { assert(d < 0.001, `aim drifted while firing: ${s.hero.name}`); held++ } }
+    was = on ? s : null
+  }
+  assert(held > 50)
+}
+console.log('aim holds still while firing, never jumps')
 // Final boss: watching for the opening must beat mashing.
 function finale(n, watch) {
   seed(n); const g = fresh(); let k = 0; while (g.s.mode != 'finale') { if (k++ % 40 == 0) g.press(); g.step(1 / 60) }

@@ -9,7 +9,7 @@
 // ---------- tuning ----------
 const STOPS = 9, TEAM = 5, VILLAIN_HP = 3, BOSS_HP = 12   // three rounds of 4 hits
 const SPOTLIGHT = 2, ROUNDS = 5   // seconds on each hero when picking, and times around before new ones step up
-const COOLDOWN = 0.75, IDLE = 13   // seconds without a press before baddies wander off
+const COOLDOWN = 0.75, AIM_AGAIN = 0.35, IDLE = 13   // seconds without a press before baddies wander off
 const AIM = 80, EASIER = 0.2   // size of the target spot, and how much it grows after each miss
 const VOLUME = 0.35
 const H = 640, GY = 530, HX = 210, INK = '#20163a', TAU = Math.PI * 2
@@ -264,8 +264,9 @@ function burst(x, y, n, cols, v = 300, kind = 'dot') { for (let i = 0; i < n; i+
 const AIMS = { zap: 'sweep', lob: 'sweep', grow: 'sweep', boogie: 'sweep', magnet: 'sweep', magic: 'loop', shoot: 'hover', freeze: 'nod', stomp: 'low', dash: 'low' }
 const LOW_MOVES = ['hop', 'peek', 'hide', 'fly']   // so stompers and dashers have to time it too
 const aimR = () => AIM * (1 + EASIER * misses)
-const aimX = () => 555 + 285 * sin(T * 1.7)
-const aimY = a => AIMS[a.def.pow] == 'hover' ? a.y - 78 : AIMS[a.def.pow] == 'nod' ? GY - 130 - 120 * sin(T * 1.9) : GY - 115 - 85 * sin(T * 2.9)
+let A = 0   // the aim's own clock: stops while a power is firing, then carries on from the same spot
+const aimX = () => 555 + 285 * sin(A * 1.7)
+const aimY = a => AIMS[a.def.pow] == 'hover' ? a.y - 78 : AIMS[a.def.pow] == 'nod' ? GY - 130 - 120 * sin(A * 1.9) : GY - 115 - 85 * sin(A * 2.9)
 const under = (f, e) => (e.open || f.any) && (e.big ? 30 : 0) + f.r > abs(e.x - f.ax)
 const level = (f, e) => (e.open || f.any) && abs(mid(e) - f.ay) < f.r * 0.35 + e.kind.h * e.s * 0.28
 const low = (f, e) => (e.open || f.any) && e.y > GY - f.r * 0.6
@@ -363,10 +364,10 @@ const LINE = [[450, 0], [365, -44], [280, 14], [190, -36], [105, 8]]   // where 
 
 function press() { buf = 0.25 }
 function step(dt) {
-  T += dt; mt += dt; cd -= dt; buf -= dt; shake = max(0, shake - dt); music(dt)
+  T += dt; if (!fx.length) A += dt; mt += dt; cd -= dt; buf -= dt; shake = max(0, shake - dt); music(dt)
   timers = timers.filter(t => (t.t -= dt) > 0 || (t.f(), false))
   const tap = () => buf > 0 && cd <= 0 && (buf = 0, true)
-  for (const a of hero ? [...team, hero] : team) { a.act = max(0, a.act - dt * 3); a.y = a.def.hover && !a.down ? GY - 60 - 60 * sin(T * 1.7) * (mode == 'fight' ? 1.4 : 0.4) : GY }
+  for (const a of hero ? [...team, hero] : team) { a.act = max(0, a.act - dt * 3); a.y = a.def.hover && !a.down ? a.y + (GY - 60 - 60 * sin(A * 1.7) * (mode == 'fight' ? 1.4 : 0.4) - a.y) * (fx.length && mode == 'fight' ? 0 : min(1, dt * 10)) : GY }
   for (const b of bits) { b.x += b.vx * dt; b.y += b.vy * dt; b.vy += 500 * dt; b.l -= dt } bits = bits.filter(b => b.l > 0)
   if (boss) boss.ouch -= dt
   moveBads(dt); moveFx(dt)
@@ -383,7 +384,7 @@ function step(dt) {
       for (const e of bads) { e.x -= d; e.bx -= d } for (const b of bits) b.x -= d
       if (mt >= D) { hero.walk = 0; if (stop == STOPS) { sfx.thud(); shake = 0.3 } const keep = buf; go('fight'); buf = keep } break }
     case 'fight': {
-      idle += dt; if (targets().length && tap()) { idle = 0; cd = COOLDOWN; fire(hero) }
+      idle += dt; if (targets().length && tap()) { idle = 0; cd = POW[hero.def.pow].dur + AIM_AGAIN; fire(hero) }
       if (idle > IDLE) { idle = 0; bads.forEach(e => { if (e.st == 'play') { e.st = 'leave'; e.ot = 0; e.open = false } }); sfx.laugh(0.7); spin = 1 }
       if (!targets().length && !fx.length) { if (spin) { if (!bads.some(e => e.st == 'leave' && e.x < W + 100)) { spin = null; nextStop() } }   // same stop again, new gang
         else if ((stopT += dt) > (stop == STOPS ? 1.8 : 0.5)) { stopT = 0; if (++stop > STOPS) { boss.x = W - 330; boss.s = bossSize(); boss.y = -50; boss.shot = 0; go('loom'); sfx.laugh(1.6) } else nextStop() } } break }
@@ -546,7 +547,7 @@ function render() {
     if (mode == 'finale') for (let i = 0; i < BOSS_HP; i++) heart(W / 2 + (i - (BOSS_HP - 1) / 2) * 34 + (floor(i / 4) - 1) * 18, 36, 12, i < boss.hp ? '#ff5964' : '#ffffff40', 3)
     if (mode == 'getup' && mt > 0.4) { const a = team[ups]; P([a.x - 74, GY - 150 + sin(T * 8) * 10, a.x - 34, GY - 150 + sin(T * 8) * 10, a.x - 54, GY - 116 + sin(T * 8) * 10], '#ffe14d') }
     if (mode == 'party') text('SUPER PALS!', W / 2, 120, 90, RAINBOW[floor(T * 4) % 6])
-  } else if (hero) { if (mode == 'fight' && targets().length && !fx.length) drawAim(hero); shadow(hero.x + hero.dx, 42 * hero.big); drawHero(hero); const v = bads.find(e => e.big && e.st == 'play'); if (v && mode == 'fight') for (let i = 0; i < VILLAIN_HP; i++) heart(W / 2 + (i - 1) * 60, 50, 20, i < v.hp ? '#ff5964' : '#ffffff40', 5) }
+  } else if (hero) { if (mode == 'fight' && (targets().length || fx.length)) drawAim(hero); shadow(hero.x + hero.dx, 42 * hero.big); drawHero(hero); const v = bads.find(e => e.big && e.st == 'play'); if (v && mode == 'fight') for (let i = 0; i < VILLAIN_HP; i++) heart(W / 2 + (i - 1) * 60, 50, 20, i < v.hp ? '#ff5964' : '#ffffff40', 5) }
   fx.forEach(f => f.p.d(f)); drawBits()
   if (mode == 'loom' && mt > 1.4 || mode == 'finaleIn' && mt > 1.8) text(boss.def.name, W / 2, 100, 60, boss.def.c)
   if (mode == 'fight' && stop == STOPS && mt < 2) text(villains[lv].name, W / 2, 130, 54, '#fff')
@@ -560,6 +561,6 @@ addEventListener('keydown', e => { if (e.key == 'Escape' || e.metaKey || e.ctrlK
 addEventListener('pointerdown', e => { e.preventDefault(); input() })
 addEventListener('contextmenu', e => e.preventDefault())
 document.addEventListener('visibilitychange', () => { if (ac) document.hidden ? ac.suspend() : ac.resume() })
-window.game = { shots, audio, press, step, render, HEROES, HENCH, VILL, BIG, get s() { return { mode, mt, lv, stop, runs, offer, sel, team: team.map(a => a.def.name), hero: hero?.def, boss: boss?.def.name, round: boss && round(), good: mode == 'finale' && boss.c > 0 && cd <= 0 && !boss.struck && bossOpen() } } }
+window.game = { shots, audio, press, step, render, HEROES, HENCH, VILL, BIG, get s() { return { mode, mt, lv, stop, runs, offer, firing: fx.length, aim: hero && [aimX(), aimY(hero)], sel, team: team.map(a => a.def.name), hero: hero?.def, boss: boss?.def.name, round: boss && round(), good: mode == 'finale' && boss.c > 0 && cd <= 0 && !boss.struck && bossOpen() } } }
 if (window.innerWidth) { size(); addEventListener('resize', size); let prev = performance.now(); const frame = now => { const dt = min(0.05, max(0, now - prev) / 1000); prev = now; if (!window.PAUSE) step(dt); render(); requestAnimationFrame(frame) }; requestAnimationFrame(frame) }
 </script></body></html>
